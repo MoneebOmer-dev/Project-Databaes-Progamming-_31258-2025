@@ -1,0 +1,216 @@
+-- ============================================================
+-- NGO Aid Distribution & Security Management System
+-- Student: Moneeb Omar
+-- University: UNILAK
+-- ============================================================
+
+-- ============================================================
+-- SECTION 1: DROP TABLES
+-- ============================================================
+
+DROP TABLE dist CASCADE CONSTRAINTS;
+DROP TABLE donor CASCADE CONSTRAINTS;
+DROP TABLE people CASCADE CONSTRAINTS;
+DROP TABLE aid CASCADE CONSTRAINTS;
+DROP TABLE holiday CASCADE CONSTRAINTS;
+DROP TABLE audit_log CASCADE CONSTRAINTS;
+
+-- ============================================================
+-- SECTION 2: CREATE TABLES
+-- ============================================================
+
+CREATE TABLE donor (
+    donor_id NUMBER PRIMARY KEY,
+    dname VARCHAR2(50) NOT NULL,
+    amount NUMBER CHECK (amount >= 0)
+);
+
+CREATE TABLE people (
+    person_id NUMBER PRIMARY KEY,
+    pname VARCHAR2(50) NOT NULL,
+    pstatus VARCHAR2(20) CHECK (pstatus IN ('Waiting','Received'))
+);
+
+CREATE TABLE aid (
+    bid NUMBER PRIMARY KEY,
+    atype VARCHAR2(30) NOT NULL,
+    qty NUMBER CHECK (qty >= 0)
+);
+
+CREATE TABLE dist (
+    dist_id NUMBER PRIMARY KEY,
+    donor_id NUMBER REFERENCES donor(donor_id),
+    person_id NUMBER REFERENCES people(person_id),
+    bid NUMBER REFERENCES aid(bid),
+    dist_date DATE DEFAULT SYSDATE,
+    step VARCHAR2(20) CHECK (step IN ('Pending','Shipped','Delivered'))
+);
+
+CREATE TABLE holiday (
+    hdate DATE PRIMARY KEY,
+    hname VARCHAR2(50) NOT NULL
+);
+
+CREATE TABLE audit_log (
+    log_id NUMBER PRIMARY KEY,
+    username VARCHAR2(50),
+    action_date DATE,
+    action_type VARCHAR2(20)
+);
+
+-- ============================================================
+-- SECTION 3: INSERT SAMPLE DATA
+-- ============================================================
+
+INSERT INTO donor VALUES (1,'UN Agency',50000);
+INSERT INTO donor VALUES (2,'Red Cross',30000);
+
+INSERT INTO people VALUES (10,'Ali','Waiting');
+INSERT INTO people VALUES (20,'Moneeb','Waiting');
+
+INSERT INTO aid VALUES (100,'Food Package',200);
+INSERT INTO aid VALUES (200,'Medical Kit',150);
+
+INSERT INTO holiday
+VALUES (TO_DATE('2026-07-05','YYYY-MM-DD'),'Independence Day');
+
+COMMIT;
+
+-- ============================================================
+-- SECTION 4: PACKAGE
+-- ============================================================
+
+SET SERVEROUTPUT ON;
+
+CREATE OR REPLACE PACKAGE aid_pkg AS
+    PROCEDURE distribute_aid(
+        p_donor_id NUMBER,
+        p_person_id NUMBER,
+        p_bid NUMBER
+    );
+END aid_pkg;
+/
+
+CREATE OR REPLACE PACKAGE BODY aid_pkg AS
+
+PROCEDURE distribute_aid(
+    p_donor_id NUMBER,
+    p_person_id NUMBER,
+    p_bid NUMBER
+)
+IS
+    v_status VARCHAR2(20);
+BEGIN
+
+    SELECT pstatus
+    INTO v_status
+    FROM people
+    WHERE person_id=p_person_id;
+
+    IF v_status='Received' THEN
+        raise_application_error(-20001,'Already Received');
+    END IF;
+
+    INSERT INTO dist
+    VALUES(
+        NVL((SELECT MAX(dist_id) FROM dist),0)+1,
+        p_donor_id,
+        p_person_id,
+        p_bid,
+        SYSDATE,
+        'Pending'
+    );
+
+    UPDATE people
+    SET pstatus='Received'
+    WHERE person_id=p_person_id;
+
+    COMMIT;
+
+    DBMS_OUTPUT.PUT_LINE('Aid Distributed Successfully');
+
+EXCEPTION
+
+WHEN NO_DATA_FOUND THEN
+    ROLLBACK;
+    DBMS_OUTPUT.PUT_LINE('Person Not Found');
+
+WHEN OTHERS THEN
+    ROLLBACK;
+    DBMS_OUTPUT.PUT_LINE(SQLERRM);
+
+END distribute_aid;
+
+END aid_pkg;
+/
+
+-- ============================================================
+-- SECTION 5: TRIGGER
+-- ============================================================
+
+CREATE OR REPLACE TRIGGER trg_secure_aid
+BEFORE INSERT OR UPDATE OR DELETE
+ON dist
+FOR EACH ROW
+
+DECLARE
+
+v_holiday NUMBER;
+v_day VARCHAR2(20);
+
+BEGIN
+
+SELECT COUNT(*)
+INTO v_holiday
+FROM holiday
+WHERE TRUNC(hdate)=TRUNC(SYSDATE);
+
+v_day:=TO_CHAR(SYSDATE,'DAY');
+
+IF v_day IN
+('MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY')
+OR v_holiday>0 THEN
+
+raise_application_error(
+-20002,
+'Database Modification Blocked'
+);
+
+END IF;
+
+INSERT INTO audit_log
+VALUES(
+
+NVL((SELECT MAX(log_id) FROM audit_log),0)+1,
+USER,
+SYSDATE,
+'TRANSACTION'
+
+);
+
+END;
+/
+
+-- ============================================================
+-- SECTION 6: TESTING
+-- ============================================================
+
+SET SERVEROUTPUT ON;
+
+EXEC aid_pkg.distribute_aid(1,20,100);
+
+SELECT * FROM donor;
+
+SELECT * FROM people;
+
+SELECT * FROM aid;
+
+SELECT * FROM dist;
+
+SELECT * FROM holiday;
+
+SELECT * FROM audit_log;
+
+-- ============================================================
+-- END OF PROJECT
+-- ============================================================
